@@ -1,0 +1,80 @@
+services:
+  vllm-nemotron:
+    image: vllm/vllm-openai:${VLLM_IMAGE_TAG:-v0.20.0}
+    platform: linux/arm64
+    container_name: vllm-nemotron
+    restart: unless-stopped
+    ipc: host
+    shm_size: 16gb
+    ports:
+      - "${VLLM_PORT:-8000}:8000"
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-}
+      HF_HOME: /root/.cache/huggingface
+      VLLM_API_KEY: ${VLLM_API_KEY:-sk-openclaw-local}
+      MODEL_ID: ${MODEL_ID:-nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-NVFP4}
+      SERVED_MODEL_NAME: ${SERVED_MODEL_NAME:-nemotron-3-nano-omni}
+      TENSOR_PARALLEL_SIZE: ${TENSOR_PARALLEL_SIZE:-1}
+      GPU_MEMORY_UTILIZATION: ${GPU_MEMORY_UTILIZATION:-0.80}
+      MAX_MODEL_LEN: ${MAX_MODEL_LEN:-131072}
+      MAX_NUM_SEQS: ${MAX_NUM_SEQS:-8}
+      MAX_NUM_BATCHED_TOKENS: ${MAX_NUM_BATCHED_TOKENS:-32768}
+      VIDEO_PRUNING_RATE: ${VIDEO_PRUNING_RATE:-0.5}
+      INSTALL_VLLM_AUDIO: ${INSTALL_VLLM_AUDIO:-1}
+      PIP_ROOT_USER_ACTION: ignore
+      NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,video
+    volumes:
+      - ./hf-cache:/root/.cache/huggingface
+      - ./media:/media:ro
+    entrypoint:
+      - /bin/bash
+      - -lc
+      - |
+        set -euo pipefail
+
+        if [ "$${INSTALL_VLLM_AUDIO:-1}" = "1" ]; then
+          python3 -c "import librosa" >/dev/null 2>&1 || \
+            python3 -m pip install --no-cache-dir --root-user-action ignore "vllm[audio]==0.20.0"
+        fi
+
+        exec vllm serve "$${MODEL_ID:-nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-NVFP4}" \
+          --host 0.0.0.0 \
+          --port 8000 \
+          --api-key "$${VLLM_API_KEY:-sk-openclaw-local}" \
+          --allowed-origins '["*"]' \
+          --allowed-methods '["*"]' \
+          --allowed-headers '["*"]' \
+          --served-model-name "$${SERVED_MODEL_NAME:-nemotron-3-nano-omni}" \
+          --trust-remote-code \
+          --tensor-parallel-size "$${TENSOR_PARALLEL_SIZE:-1}" \
+          --max-model-len "$${MAX_MODEL_LEN:-131072}" \
+          --gpu-memory-utilization "$${GPU_MEMORY_UTILIZATION:-0.80}" \
+          --max-num-seqs "$${MAX_NUM_SEQS:-8}" \
+          --max-num-batched-tokens "$${MAX_NUM_BATCHED_TOKENS:-32768}" \
+          --kv-cache-dtype fp8 \
+          --enable-prefix-caching \
+          --reasoning-parser nemotron_v3 \
+          --enable-auto-tool-choice \
+          --tool-call-parser qwen3_coder \
+          --limit-mm-per-prompt '{"video": 1, "image": 1, "audio": 1}' \
+          --media-io-kwargs '{"video": {"fps": 2, "num_frames": 256}}' \
+          --video-pruning-rate "$${VIDEO_PRUNING_RATE:-0.5}" \
+          --allowed-local-media-path /
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python3 - <<'PY'\nimport json, urllib.request\nurllib.request.urlopen('http://127.0.0.1:8000/v1/models', timeout=5).read()\nPY",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 20
+      start_period: 10m
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

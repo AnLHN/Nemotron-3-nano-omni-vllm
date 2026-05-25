@@ -1,0 +1,934 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>vLLM Stream Test</title>
+  <style>
+    :root {
+      --bg: #f4efe7;
+      --bg-accent: #e9dfd0;
+      --panel: rgba(255, 251, 245, 0.82);
+      --panel-strong: rgba(255, 248, 239, 0.96);
+      --line: rgba(88, 63, 34, 0.14);
+      --text: #2b2117;
+      --muted: #6c5947;
+      --accent: #c85c39;
+      --accent-deep: #93391d;
+      --good: #196b43;
+      --bad: #9d2d21;
+      --shadow: 0 24px 60px rgba(93, 62, 25, 0.14);
+      --radius: 24px;
+      --radius-sm: 16px;
+      --mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+      --sans: "Space Grotesk", "Segoe UI", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: var(--sans);
+      color: var(--text);
+      background:
+        radial-gradient(circle at top left, rgba(255, 208, 157, 0.7), transparent 28%),
+        radial-gradient(circle at top right, rgba(200, 92, 57, 0.18), transparent 24%),
+        linear-gradient(135deg, var(--bg) 0%, var(--bg-accent) 100%);
+    }
+
+    .shell {
+      width: min(1200px, calc(100vw - 32px));
+      margin: 24px auto;
+      display: grid;
+      grid-template-columns: 340px 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+
+    .card {
+      background: var(--panel);
+      backdrop-filter: blur(18px);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+    }
+
+    .sidebar {
+      padding: 22px;
+      position: sticky;
+      top: 24px;
+    }
+
+    .title {
+      margin: 0;
+      font-size: clamp(1.8rem, 4vw, 2.5rem);
+      line-height: 0.95;
+      letter-spacing: -0.06em;
+    }
+
+    .lede {
+      margin: 12px 0 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+      line-height: 1.5;
+    }
+
+    .stack {
+      display: grid;
+      gap: 14px;
+      margin-top: 20px;
+    }
+
+    .field {
+      display: grid;
+      gap: 8px;
+    }
+
+    .field label,
+    .meter-label,
+    .section-label {
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.14em;
+      color: var(--muted);
+      font-weight: 700;
+    }
+
+    input,
+    textarea,
+    button {
+      font: inherit;
+    }
+
+    input,
+    textarea {
+      width: 100%;
+      border: 1px solid rgba(88, 63, 34, 0.18);
+      background: rgba(255, 255, 255, 0.72);
+      color: var(--text);
+      border-radius: 14px;
+      padding: 12px 14px;
+      outline: none;
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+
+    input:focus,
+    textarea:focus {
+      border-color: rgba(200, 92, 57, 0.58);
+      transform: translateY(-1px);
+    }
+
+    textarea {
+      min-height: 120px;
+      resize: vertical;
+      line-height: 1.5;
+    }
+
+    .row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .button {
+      border: 0;
+      border-radius: 999px;
+      padding: 12px 18px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+    }
+
+    .button:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 10px 24px rgba(147, 57, 29, 0.18);
+    }
+
+    .button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+      transform: none;
+      box-shadow: none;
+    }
+
+    .button-primary {
+      background: linear-gradient(135deg, var(--accent), var(--accent-deep));
+      color: #fff8f1;
+    }
+
+    .button-secondary {
+      background: rgba(255, 255, 255, 0.7);
+      color: var(--text);
+      border: 1px solid rgba(88, 63, 34, 0.14);
+    }
+
+    .main {
+      padding: 18px;
+      display: grid;
+      gap: 16px;
+    }
+
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      gap: 14px;
+      align-items: stretch;
+      flex-wrap: wrap;
+    }
+
+    .status {
+      flex: 1 1 320px;
+      padding: 18px;
+      border-radius: 20px;
+      background: var(--panel-strong);
+      border: 1px solid var(--line);
+      min-height: 104px;
+    }
+
+    .status-text {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 700;
+    }
+
+    .status-subtext {
+      margin: 8px 0 0;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    .live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 999px;
+      background: rgba(25, 107, 67, 0.12);
+      color: var(--good);
+      font-size: 0.85rem;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+    }
+
+    .live-pill::before {
+      content: "";
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: currentColor;
+      animation: pulse 0.9s infinite ease-in-out;
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .metric {
+      padding: 16px;
+      border-radius: 18px;
+      background: rgba(255, 251, 245, 0.74);
+      border: 1px solid var(--line);
+      min-height: 102px;
+    }
+
+    .metric-value {
+      margin-top: 12px;
+      font-size: clamp(1.1rem, 2.7vw, 1.65rem);
+      font-weight: 700;
+      letter-spacing: -0.04em;
+    }
+
+    .metric-note {
+      margin-top: 4px;
+      font-size: 0.82rem;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+
+    .chat {
+      min-height: 52vh;
+      display: grid;
+      gap: 14px;
+      align-content: start;
+      padding: 8px 4px 8px 2px;
+    }
+
+    .message {
+      border-radius: 22px;
+      padding: 16px 18px;
+      border: 1px solid var(--line);
+      background: rgba(255, 251, 245, 0.78);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .message::after {
+      content: "";
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 4px;
+      background: rgba(200, 92, 57, 0.2);
+    }
+
+    .message.user {
+      background: rgba(200, 92, 57, 0.1);
+    }
+
+    .message.user::after {
+      background: rgba(200, 92, 57, 0.62);
+    }
+
+    .message.assistant::after {
+      background: rgba(25, 107, 67, 0.5);
+    }
+
+    .message-role {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 8px;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      font-size: 0.76rem;
+      font-weight: 700;
+      color: var(--muted);
+    }
+
+    .message-body {
+      white-space: pre-wrap;
+      line-height: 1.65;
+      word-break: break-word;
+    }
+
+    .message-meta {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px dashed rgba(88, 63, 34, 0.15);
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .cursor {
+      display: inline-block;
+      width: 10px;
+      margin-left: 2px;
+      animation: blink 0.9s step-end infinite;
+    }
+
+    .hint {
+      font-size: 0.84rem;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    .danger {
+      color: var(--bad);
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.32; transform: scale(0.8); }
+    }
+
+    @keyframes blink {
+      50% { opacity: 0; }
+    }
+
+    @media (max-width: 980px) {
+      .shell {
+        grid-template-columns: 1fr;
+      }
+
+      .sidebar {
+        position: static;
+      }
+
+      .metrics {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 640px) {
+      .shell {
+        width: min(100vw - 20px, 100%);
+        margin: 10px auto 20px;
+      }
+
+      .sidebar,
+      .main {
+        padding: 16px;
+      }
+
+      .row,
+      .metrics {
+        grid-template-columns: 1fr;
+      }
+
+      .topbar {
+        flex-direction: column;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar card">
+      <h1 class="title">vLLM<br>Stream Test</h1>
+      <p class="lede">Chat qua web test server cục bộ, proxy sang endpoint OpenAI-compatible, stream chữ theo thời gian thực và hiện token/s ngay khi model đang trả lời.</p>
+
+      <div class="stack">
+        <div class="field">
+          <label for="baseUrl">Upstream Base URL</label>
+          <input id="baseUrl" value="http://localhost:8000/v1" spellcheck="false">
+        </div>
+
+        <div class="field">
+          <label for="apiKey">API Key</label>
+          <input id="apiKey" value="sk-openclaw-local" spellcheck="false">
+        </div>
+
+        <div class="field">
+          <label for="model">Model</label>
+          <input id="model" value="nemotron-3-nano-omni" spellcheck="false">
+        </div>
+
+        <div class="row">
+          <div class="field">
+            <label for="maxTokens">Max Tokens</label>
+            <input id="maxTokens" type="number" min="1" max="131072" step="1" value="128">
+          </div>
+          <div class="field">
+            <label for="temperature">Temperature</label>
+            <input id="temperature" type="number" min="0" max="2" step="0.1" value="0.2">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="prompt">Prompt</label>
+          <textarea id="prompt">Giải thích ngắn gọn vLLM là gì, bằng tiếng Việt, trong 5 đến 7 câu.</textarea>
+        </div>
+
+        <div class="actions">
+          <button id="sendButton" class="button button-primary">Stream Chat</button>
+          <button id="stopButton" class="button button-secondary" disabled>Stop</button>
+          <button id="clearButton" class="button button-secondary">Clear</button>
+        </div>
+
+        <p class="hint">Live token/s dùng `token_ids` khi server stream kèm token id. Số final dùng token thật từ `usage.completion_tokens` hoặc tokenizer của server.</p>
+      </div>
+    </aside>
+
+    <main class="main card">
+      <section class="topbar">
+        <div class="status">
+          <div id="liveBadge" class="live-pill" hidden>Streaming</div>
+          <p id="statusText" class="status-text">Sẵn sàng.</p>
+          <p id="statusSubtext" class="status-subtext">Nhấn Stream Chat để gọi `/api/chat` trên web test server và xem token/s theo thời gian thực.</p>
+        </div>
+      </section>
+
+      <section class="metrics">
+        <article class="metric">
+          <div class="meter-label">Live Completion t/s</div>
+          <div id="liveTokensPerSecond" class="metric-value">0.00</div>
+          <div class="metric-note">Ước lượng trong lúc stream từ nội dung đã nhận.</div>
+        </article>
+        <article class="metric">
+          <div class="meter-label">Final Completion t/s</div>
+          <div id="finalTokensPerSecond" class="metric-value">0.00</div>
+          <div class="metric-note">Tính bằng output token thật chia cho elapsed.</div>
+        </article>
+        <article class="metric">
+          <div class="meter-label">Completion Tokens</div>
+          <div id="completionTokens" class="metric-value">0</div>
+          <div class="metric-note">Live là estimate; final là token thật của output.</div>
+        </article>
+        <article class="metric">
+          <div class="meter-label">Elapsed</div>
+          <div id="elapsed" class="metric-value">0.00s</div>
+          <div id="elapsedNote" class="metric-note">Chưa có request nào đang chạy.</div>
+        </article>
+      </section>
+
+      <section id="chat" class="chat"></section>
+    </main>
+  </div>
+
+  <script>
+    const defaultBaseUrl = `${window.location.protocol}//${window.location.hostname}:8000/v1`;
+    const maxClientOutputTokens = 131072;
+    const settingsKeys = ["baseUrl", "apiKey", "model", "maxTokens", "temperature", "prompt"];
+    const baseUrlInput = document.getElementById("baseUrl");
+    const apiKeyInput = document.getElementById("apiKey");
+    const modelInput = document.getElementById("model");
+    const maxTokensInput = document.getElementById("maxTokens");
+    const temperatureInput = document.getElementById("temperature");
+    const promptInput = document.getElementById("prompt");
+    const sendButton = document.getElementById("sendButton");
+    const stopButton = document.getElementById("stopButton");
+    const clearButton = document.getElementById("clearButton");
+    const chat = document.getElementById("chat");
+    const statusText = document.getElementById("statusText");
+    const statusSubtext = document.getElementById("statusSubtext");
+    const liveBadge = document.getElementById("liveBadge");
+    const liveTokensPerSecond = document.getElementById("liveTokensPerSecond");
+    const finalTokensPerSecond = document.getElementById("finalTokensPerSecond");
+    const completionTokens = document.getElementById("completionTokens");
+    const elapsed = document.getElementById("elapsed");
+    const elapsedNote = document.getElementById("elapsedNote");
+
+    let abortController = null;
+    let liveTimer = null;
+
+    loadSettings();
+    updateIdleMetrics();
+
+    sendButton.addEventListener("click", startChat);
+    stopButton.addEventListener("click", stopChat);
+    clearButton.addEventListener("click", () => {
+      chat.innerHTML = "";
+      updateStatus("Sẵn sàng.", "Khung chat đã được xoá.", false);
+      updateIdleMetrics();
+    });
+
+    settingsKeys.forEach((key) => {
+      document.getElementById(key).addEventListener("input", saveSettings);
+    });
+
+    function loadSettings() {
+      if (!localStorage.getItem("vllm-stream-test:baseUrl")) {
+        baseUrlInput.value = defaultBaseUrl;
+      }
+
+      settingsKeys.forEach((key) => {
+        const stored = localStorage.getItem(`vllm-stream-test:${key}`);
+        if (stored !== null) {
+          document.getElementById(key).value = stored;
+        }
+      });
+    }
+
+    function saveSettings() {
+      settingsKeys.forEach((key) => {
+        localStorage.setItem(`vllm-stream-test:${key}`, document.getElementById(key).value);
+      });
+    }
+
+    function updateStatus(title, detail, streaming, isError = false) {
+      statusText.textContent = title;
+      statusSubtext.textContent = detail;
+      statusSubtext.classList.toggle("danger", isError);
+      liveBadge.hidden = !streaming;
+    }
+
+    function updateIdleMetrics() {
+      liveTokensPerSecond.textContent = "0.00";
+      finalTokensPerSecond.textContent = "0.00";
+      completionTokens.textContent = "0";
+      elapsed.textContent = "0.00s";
+      elapsedNote.textContent = "Chưa có request nào đang chạy.";
+    }
+
+    function appendMessage(role, title) {
+      const article = document.createElement("article");
+      article.className = `message ${role}`;
+
+      const head = document.createElement("div");
+      head.className = "message-role";
+      const label = document.createElement("span");
+      label.textContent = title;
+      const stamp = document.createElement("span");
+      stamp.textContent = new Date().toLocaleTimeString();
+      head.append(label, stamp);
+
+      const body = document.createElement("div");
+      body.className = "message-body";
+
+      const meta = document.createElement("div");
+      meta.className = "message-meta";
+      meta.hidden = true;
+
+      article.append(head, body, meta);
+      chat.appendChild(article);
+      article.scrollIntoView({ behavior: "smooth", block: "end" });
+
+      return { article, body, meta };
+    }
+
+    function stopChat() {
+      if (abortController) {
+        abortController.abort();
+      }
+    }
+
+    async function startChat() {
+      if (abortController) {
+        return;
+      }
+
+      saveSettings();
+
+      const prompt = promptInput.value.trim();
+      if (!prompt) {
+        updateStatus("Thiếu prompt.", "Nhập prompt trước khi stream.", false, true);
+        return;
+      }
+
+      const maxTokens = parseWholeNumber(maxTokensInput.value, 1, maxClientOutputTokens);
+      if (maxTokens === null) {
+        updateStatus("Max Tokens không hợp lệ.", `Nhập số nguyên từ 1 đến ${maxClientOutputTokens}.`, false, true);
+        return;
+      }
+
+      const temperature = parseRangeNumber(temperatureInput.value, 0, 2);
+      if (temperature === null) {
+        updateStatus("Temperature không hợp lệ.", "Nhập số từ 0 đến 2.", false, true);
+        return;
+      }
+
+      const userMessage = appendMessage("user", "User");
+      userMessage.body.textContent = prompt;
+
+      const assistantMessage = appendMessage("assistant", "Assistant");
+      const outputTextNode = document.createTextNode("");
+      const cursor = document.createElement("span");
+      cursor.className = "cursor";
+      cursor.textContent = "|";
+      assistantMessage.body.append(outputTextNode, cursor);
+
+      const requestStarted = performance.now();
+      let currentText = "";
+      let liveCompletionTokens = 0;
+      let liveTokenSource = "estimate";
+      let usage = null;
+      let done = false;
+
+      abortController = new AbortController();
+      sendButton.disabled = true;
+      stopButton.disabled = false;
+
+      const refreshLiveMetrics = () => {
+        const seconds = Math.max((performance.now() - requestStarted) / 1000, 0.001);
+        liveTokensPerSecond.textContent = formatNumber(liveCompletionTokens / seconds);
+        completionTokens.textContent = String(liveCompletionTokens);
+        elapsed.textContent = `${seconds.toFixed(2)}s`;
+        elapsedNote.textContent = usage
+          ? "Đã nhận usage từ server, đang chờ đóng stream."
+          : liveTokenSource === "token_ids"
+            ? "Đang stream, token đang đếm từ token_ids thật của server."
+            : "Đang stream, token đang được ước lượng từ text đã nhận.";
+      };
+
+      liveTimer = window.setInterval(refreshLiveMetrics, 120);
+      updateStatus(
+        "Đang stream.",
+        "Trang đang đọc từng chunk từ web test proxy và cập nhật token/s trực tiếp.",
+        true
+      );
+
+      try {
+        const response = await fetch("/api/chat", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            base_url: baseUrlInput.value.trim(),
+            api_key: apiKeyInput.value,
+            model: modelInput.value.trim(),
+            messages: [{ role: "user", content: prompt }],
+            max_tokens: maxTokens,
+            temperature,
+          }),
+          signal: abortController.signal,
+        });
+
+        if (!response.ok) {
+          const errorText = await readErrorText(response);
+          throw new Error(`HTTP ${response.status}: ${errorText}`);
+        }
+
+        if (!response.body) {
+          throw new Error("Response body is not readable in this browser.");
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { value, done: streamDone } = await reader.read();
+          if (streamDone) {
+            break;
+          }
+
+          buffer += decoder.decode(value, { stream: true });
+          const events = buffer.split("\n\n");
+          buffer = events.pop() || "";
+
+          for (const event of events) {
+            const dataLines = event
+              .split("\n")
+              .filter((line) => line.startsWith("data:"))
+              .map((line) => line.slice(5).trim())
+              .filter(Boolean);
+
+            for (const line of dataLines) {
+              if (line === "[DONE]") {
+                done = true;
+                break;
+              }
+
+              const payload = JSON.parse(line);
+
+              if (payload.usage) {
+                usage = payload.usage;
+              }
+
+              const choice = payload.choices && payload.choices[0];
+              const tokenDeltaCount = extractChoiceTokenCount(choice);
+              if (tokenDeltaCount > 0) {
+                liveCompletionTokens += tokenDeltaCount;
+                liveTokenSource = "token_ids";
+                refreshLiveMetrics();
+              }
+
+              const delta = choice && choice.delta;
+              const piece = extractDeltaText(delta);
+              if (piece) {
+                currentText += piece;
+                if (tokenDeltaCount === 0) {
+                  liveCompletionTokens += estimateTokens(piece);
+                }
+                outputTextNode.appendData(piece);
+                refreshLiveMetrics();
+              }
+            }
+
+            if (done) {
+              break;
+            }
+          }
+
+          if (done) {
+            break;
+          }
+        }
+
+        await finalizeAssistantMessage(currentText, assistantMessage, cursor, usage, requestStarted);
+      } catch (error) {
+        const wasAborted = error.name === "AbortError";
+        assistantMessage.body.textContent = currentText || (wasAborted ? "Đã dừng stream." : "Request failed.");
+        assistantMessage.meta.hidden = false;
+        assistantMessage.meta.textContent = wasAborted
+          ? "Streaming aborted by user."
+          : String(error.message || error);
+        updateStatus(
+          wasAborted ? "Đã dừng stream." : "Lỗi khi stream.",
+          wasAborted ? "Kết nối đã được huỷ theo yêu cầu." : String(error.message || error),
+          false,
+          !wasAborted
+        );
+      } finally {
+        cleanupRun();
+      }
+    }
+
+    async function finalizeAssistantMessage(text, assistantMessage, cursor, usage, requestStarted) {
+      cursor.remove();
+      assistantMessage.body.textContent = text || "(empty response)";
+
+      const seconds = Math.max((performance.now() - requestStarted) / 1000, 0.001);
+      const tokenResult = await countFinalCompletionTokens(text, usage);
+      const finalCompletionTokens = tokenResult.count;
+      const finalTps = finalCompletionTokens === null ? null : finalCompletionTokens / seconds;
+
+      finalTokensPerSecond.textContent = finalTps === null ? "n/a" : formatNumber(finalTps);
+      liveTokensPerSecond.textContent = finalTps === null ? liveTokensPerSecond.textContent : formatNumber(finalTps);
+      completionTokens.textContent = finalCompletionTokens === null ? "n/a" : String(finalCompletionTokens);
+      elapsed.textContent = `${seconds.toFixed(2)}s`;
+      elapsedNote.textContent = tokenResult.count === null
+        ? "Không lấy được token thật nên không chốt final token/s."
+        : tokenResult.source === "usage"
+          ? "Final token/s dùng usage.completion_tokens từ server."
+          : "Final token/s dùng tokenizer server để đếm token output.";
+
+      assistantMessage.meta.hidden = false;
+      assistantMessage.meta.textContent = buildFinalMeta(seconds, tokenResult, usage, finalTps);
+
+      updateStatus(
+        tokenResult.count === null ? "Streaming xong, thiếu token thật." : "Streaming hoàn tất.",
+        tokenResult.count === null
+          ? tokenResult.error
+          : `Final completion speed: ${formatNumber(finalTps)} t/s từ ${tokenResult.source}.`,
+        false
+      );
+    }
+
+    function cleanupRun() {
+      if (liveTimer) {
+        window.clearInterval(liveTimer);
+        liveTimer = null;
+      }
+
+      abortController = null;
+      sendButton.disabled = false;
+      stopButton.disabled = true;
+    }
+
+    function extractDeltaText(delta) {
+      if (!delta) {
+        return "";
+      }
+
+      if (typeof delta.content === "string") {
+        return delta.content;
+      }
+
+      if (Array.isArray(delta.content)) {
+        return delta.content.map((part) => part.text || "").join("");
+      }
+
+      if (typeof delta.reasoning_content === "string") {
+        return delta.reasoning_content;
+      }
+
+      if (typeof delta.reasoning === "string") {
+        return delta.reasoning;
+      }
+
+      return "";
+    }
+
+    function extractChoiceTokenCount(choice) {
+      if (!choice) {
+        return 0;
+      }
+
+      if (Array.isArray(choice.token_ids)) {
+        return choice.token_ids.length;
+      }
+
+      if (choice.delta && Array.isArray(choice.delta.token_ids)) {
+        return choice.delta.token_ids.length;
+      }
+
+      return 0;
+    }
+
+    function estimateTokens(text) {
+      const parts = text.match(/[\p{L}\p{N}_]+|[^\s]/gu);
+      return parts ? parts.length : 0;
+    }
+
+    function parseWholeNumber(value, min, max) {
+      const normalized = String(value).trim();
+      if (!/^\d+$/.test(normalized)) {
+        return null;
+      }
+
+      const parsed = Number(normalized);
+      if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+        return null;
+      }
+
+      return parsed;
+    }
+
+    function parseRangeNumber(value, min, max) {
+      const parsed = Number(String(value).trim());
+      if (!Number.isFinite(parsed) || parsed < min || parsed > max) {
+        return null;
+      }
+
+      return parsed;
+    }
+
+    async function readErrorText(response) {
+      const text = await response.text();
+      try {
+        const payload = JSON.parse(text);
+        return typeof payload.error === "string" ? payload.error : text;
+      } catch {
+        return text;
+      }
+    }
+
+    async function countFinalCompletionTokens(text, usage) {
+      const usageTokens = Number(usage && usage.completion_tokens);
+      if (Number.isSafeInteger(usageTokens) && usageTokens >= 0) {
+        return { count: usageTokens, source: "usage" };
+      }
+
+      try {
+        const response = await fetch("/api/tokenize", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            base_url: baseUrlInput.value.trim(),
+            api_key: apiKeyInput.value,
+            model: modelInput.value.trim(),
+            text,
+          }),
+        });
+
+        if (!response.ok) {
+          const errorText = await readErrorText(response);
+          throw new Error(`HTTP ${response.status}: ${errorText}`);
+        }
+
+        const payload = await response.json();
+        const count = Number(payload.count);
+        if (!Number.isSafeInteger(count) || count < 0) {
+          throw new Error("Tokenizer did not return a valid count.");
+        }
+
+        return { count, source: "tokenizer" };
+      } catch (error) {
+        return {
+          count: null,
+          source: "unavailable",
+          error: `Không lấy được completion token thật: ${String(error.message || error)}`,
+        };
+      }
+    }
+
+    function buildFinalMeta(seconds, tokenResult, usage, finalTps) {
+      const parts = [`elapsed=${seconds.toFixed(2)}s`];
+      if (tokenResult.count === null) {
+        parts.push("completion_tokens=n/a", "final_completion_tps=n/a", tokenResult.error);
+        return parts.join(" | ");
+      }
+
+      parts.push(
+        `completion_tokens=${tokenResult.count}`,
+        `token_source=${tokenResult.source}`,
+        `final_completion_tps=${formatNumber(finalTps)}`
+      );
+      if (usage) {
+        parts.push(`prompt_tokens=${usage.prompt_tokens}`, `total_tokens=${usage.total_tokens}`);
+      }
+      return parts.join(" | ");
+    }
+
+    function formatNumber(value) {
+      return Number.isFinite(value) ? value.toFixed(2) : "0.00";
+    }
+  </script>
+</body>
+</html>
